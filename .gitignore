@@ -23,6 +23,7 @@ go.work
 
 # This build app
 jdk-go
+jdk
 
 # IntelliJ stuff
 .idea

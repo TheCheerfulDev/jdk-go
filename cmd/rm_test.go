@@ -13,13 +13,13 @@ func TestPrintRemovalSuccessMessageWithAlias(t *testing.T) {
 	r, w, _ := os.Pipe()
 	os.Stdout = w
 
-	printRemovalSuccesMessage("21-tem", "21", true)
+	printRemovalSuccessMessage("21-tem", "21", true)
 
 	_ = w.Close()
 	os.Stdout = stdout
 	result, _ := io.ReadAll(r)
 	output := string(result)
-	assert.Contains(t, output, "Succesfully removed JDK version 21-tem and alias 21")
+	assert.Contains(t, output, "Successfully removed JDK version 21-tem and alias 21")
 
 }
 
@@ -29,13 +29,13 @@ func TestPrintRemovalSuccessMessageNoAlias(t *testing.T) {
 	r, w, _ := os.Pipe()
 	os.Stdout = w
 
-	printRemovalSuccesMessage("21-tem", "", false)
+	printRemovalSuccessMessage("21-tem", "", false)
 
 	_ = w.Close()
 	os.Stdout = stdout
 	result, _ := io.ReadAll(r)
 	output := string(result)
-	assert.Contains(t, output, "Succesfully removed JDK version 21-tem")
+	assert.Contains(t, output, "Successfully removed JDK version 21-tem")
 	assert.NotContains(t, output, "alias")
 
 }

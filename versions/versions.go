@@ -3,141 +3,195 @@ package versions
 import (
 	"errors"
 	"fmt"
-	"github.com/TheCheerfulDev/jdk/config"
-	"github.com/TheCheerfulDev/jdk/jdkutil"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/TheCheerfulDev/jdk/config"
 )
 
 const versionFile = ".java-version"
 
-func RemoveLocalVersion() (err error) {
-	dir, _ := os.Getwd()
-	err = os.Remove(dir + "/.java-version")
+// Manager performs JDK version operations against a given Config.
+type Manager struct {
+	cfg config.Config
+}
 
+func New(cfg config.Config) *Manager {
+	return &Manager{cfg: cfg}
+}
+
+func (m *Manager) RemoveLocalVersion() error {
+	dir, err := os.Getwd()
 	if err != nil {
-		return err
+		return fmt.Errorf("could not determine current directory: %w", err)
 	}
+	return os.Remove(filepath.Join(dir, versionFile))
+}
 
+func (m *Manager) ShowGlobal() (string, error) {
+	fileContent, err := os.ReadFile(filepath.Join(m.cfg.JenvDir, "version"))
+	if err != nil {
+		return "", errors.New("No global JDK version defined")
+	}
+	return strings.TrimSpace(string(fileContent)), nil
+}
+
+func (m *Manager) SetGlobal(version string) error {
+	if !m.versionExists(version) {
+		return fmt.Errorf("JDK version %v does not exist", version)
+	}
+	target := filepath.Join(m.cfg.JenvDir, "version")
+	if err := os.WriteFile(target, []byte(version), os.ModePerm); err != nil {
+		return fmt.Errorf("could not write %s: %w", target, err)
+	}
 	return nil
 }
 
-func SetOrShowGlobalVersion(args []string) (err error) {
+func (m *Manager) SetOrShowGlobalVersion(args []string) error {
 	if len(args) == 0 {
-		fileContent, err := os.ReadFile(config.JenvDir() + "/version")
+		v, err := m.ShowGlobal()
 		if err != nil {
-			return errors.New("No global JDK version defined")
+			return err
 		}
-		globalVersion := string(fileContent)
-		globalVersion = jdkutil.RemoveNewLineFromString(globalVersion)
-		fmt.Println(globalVersion)
+		fmt.Println(v)
 		return nil
 	}
-	version := args[0]
+	return m.SetGlobal(args[0])
+}
 
-	if _, err := os.Stat(config.Dir() + "/" + version); os.IsNotExist(err) {
-		return errors.New(fmt.Sprintf("JDK version %v does not exist", version))
+func (m *Manager) ShowLocal() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("could not determine current directory: %w", err)
 	}
+	fileContent, err := os.ReadFile(filepath.Join(dir, versionFile))
+	if err != nil {
+		return "", errors.New("No local JDK version defined in this directory")
+	}
+	return string(fileContent), nil
+}
 
-	os.WriteFile(config.JenvDir()+"/version", []byte(version), os.ModePerm)
+func (m *Manager) SetLocal(version string) error {
+	if !m.versionExists(version) {
+		return fmt.Errorf("JDK version %v does not exist", version)
+	}
+	if err := os.WriteFile(versionFile, []byte(version), os.ModePerm); err != nil {
+		return fmt.Errorf("could not write %s: %w", versionFile, err)
+	}
 	return nil
 }
 
-func SetOrShowLocalVersion(args []string) (err error) {
+func (m *Manager) SetOrShowLocalVersion(args []string) error {
 	if len(args) == 0 {
-		dir, _ := os.Getwd()
-		if fileContent, err := os.ReadFile(dir + "/.java-version"); !os.IsNotExist(err) {
-			fmt.Println(string(fileContent))
-			return nil
+		v, err := m.ShowLocal()
+		if err != nil {
+			return err
 		}
-		return errors.New("No local JDK version defined in this directory")
+		fmt.Println(v)
+		return nil
 	}
-
-	version := args[0]
-
-	if _, err := os.Stat(config.Dir() + "/" + version); os.IsNotExist(err) {
-		return errors.New(fmt.Sprintf("JDK version %v does not exist", version))
-	}
-
-	os.WriteFile(".java-version", []byte(version), os.ModePerm)
-	return nil
+	return m.SetLocal(args[0])
 }
 
-func Active() (version, versionFilePath string, err error) {
-	currentDirectory, _ := os.Getwd()
+// Active walks up from the current directory looking for a .java-version
+// file. If none is found, falls back to the global jenv version file.
+func (m *Manager) Active() (version, versionFilePath string, err error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", "", fmt.Errorf("could not determine current directory: %w", err)
+	}
 
 	for {
-		if !strings.HasSuffix(currentDirectory, "/") {
-			currentDirectory += "/"
+		candidate := filepath.Join(dir, versionFile)
+		if _, statErr := os.Stat(candidate); statErr == nil {
+			v, readErr := extractActiveVersionFromFile(candidate)
+			return v, candidate, readErr
 		}
 
-		versionFilePath = currentDirectory + versionFile
-		if _, err := os.Stat(versionFilePath); !os.IsNotExist(err) {
-			versionInFile, err := extractActiveVersionFromFile(versionFilePath)
-			return versionInFile, versionFilePath, err
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			global := filepath.Join(m.cfg.JenvDir, "version")
+			v, readErr := extractActiveVersionFromFile(global)
+			return v, global, readErr
 		}
-
-		if currentDirectory == "/" {
-			versionFilePath = filepath.Join(config.JenvDir(), "version")
-			versionInFile, err := extractActiveVersionFromFile(versionFilePath)
-			return versionInFile, versionFilePath, err
-		}
-
-		currentDirectory = filepath.Clean(filepath.Join(currentDirectory, ".."))
+		dir = parent
 	}
 }
 
-func Remove(version string) (err error, alias string, hasAlias bool) {
-	if _, err := os.Stat(config.Dir() + "/" + version); os.IsNotExist(err) {
-		return errors.New(fmt.Sprintf("JDK version %v does not exist", version)), "", false
+// Remove deletes a JDK version, its alias (if any), and its candidate
+// directory. Returns the alias name and whether one existed.
+func (m *Manager) Remove(version string) (alias string, hasAlias bool, err error) {
+	if !m.versionExists(version) {
+		return "", false, fmt.Errorf("JDK version %v does not exist", version)
 	}
 
-	hasAlias, aliasToRemove := aliasForVersion(version)
+	alias, hasAlias = m.aliasForVersion(version)
 
+	paths := []string{
+		filepath.Join(m.cfg.JenvVersionsDir, version),
+		filepath.Join(m.cfg.Dir, version),
+	}
 	if hasAlias {
-		_ = os.Remove(config.JenvVersionsDir() + "/" + aliasToRemove)
-		_ = os.Remove(config.Dir() + "/" + aliasToRemove)
+		paths = append(paths,
+			filepath.Join(m.cfg.JenvVersionsDir, alias),
+			filepath.Join(m.cfg.Dir, alias),
+		)
 	}
 
-	_ = os.Remove(config.JenvVersionsDir() + "/" + version)
-	_ = os.Remove(config.Dir() + "/" + version)
-	_ = os.RemoveAll(config.CandidatesDir() + "/" + version)
+	var errs []error
+	for _, p := range paths {
+		if rmErr := os.Remove(p); rmErr != nil && !os.IsNotExist(rmErr) {
+			errs = append(errs, rmErr)
+		}
+	}
+	candidate := filepath.Join(m.cfg.CandidatesDir, version)
+	if rmErr := os.RemoveAll(candidate); rmErr != nil {
+		errs = append(errs, rmErr)
+	}
 
-	return nil, aliasToRemove, hasAlias
+	if len(errs) > 0 {
+		return alias, hasAlias, fmt.Errorf("could not fully remove version %v: %w", version, errors.Join(errs...))
+	}
+	return alias, hasAlias, nil
 }
 
-func aliasForVersion(version string) (bool, string) {
-	configDir := config.Dir()
+func (m *Manager) versionExists(version string) bool {
+	_, err := os.Stat(filepath.Join(m.cfg.Dir, version))
+	return err == nil
+}
 
-	files, _ := os.ReadDir(configDir)
+func (m *Manager) aliasForVersion(version string) (alias string, ok bool) {
+	files, err := os.ReadDir(m.cfg.Dir)
+	if err != nil {
+		return "", false
+	}
 
 	for _, file := range files {
 		if !IsVersionFile(file) {
 			continue
 		}
 
-		fileContent, _ := os.ReadFile(configDir + "/" + file.Name())
-		versionInFile := string(fileContent)
-		if versionInFile == version {
-			return true, file.Name()
+		fileContent, readErr := os.ReadFile(filepath.Join(m.cfg.Dir, file.Name()))
+		if readErr != nil {
+			continue
 		}
-
+		if string(fileContent) == version {
+			return file.Name(), true
+		}
 	}
 
-	return false, ""
+	return "", false
 }
 
 func IsVersionFile(file os.DirEntry) bool {
 	return !file.IsDir() && !strings.HasPrefix(file.Name(), ".")
 }
 
-func extractActiveVersionFromFile(filePath string) (version string, err error) {
+func extractActiveVersionFromFile(filePath string) (string, error) {
 	fileContent, err := os.ReadFile(filePath)
 	if err != nil {
 		return "", err
 	}
-	version = string(fileContent)
-	version = jdkutil.RemoveNewLineFromString(version)
-	return version, nil
+	return strings.TrimSpace(string(fileContent)), nil
 }

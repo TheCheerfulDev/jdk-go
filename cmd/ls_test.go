@@ -1,37 +1,38 @@
 package cmd
 
 import (
-	"github.com/TheCheerfulDev/jdk/config"
-	"github.com/stretchr/testify/assert"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/TheCheerfulDev/jdk/config"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestHandleLs(t *testing.T) {
-	_ = initLsTest(t)
+	a, _ := initLsTest(t)
 
-	err := handleLs()
+	err := a.handleLs()
 	assert.ErrorContains(t, err, "Could not read the active version")
 }
 
 func TestHandleLsWithInstalledJDKs(t *testing.T) {
-	_ = initLsTest(t)
+	a, c := initLsTest(t)
 
 	tempDir := t.TempDir()
 	_ = os.Chdir(tempDir)
 
 	os.WriteFile(filepath.Join(tempDir, ".java-version"), []byte("21"), 0644)
 
-	os.WriteFile(filepath.Join(config.Dir(), "21-tem"), []byte(""), 0644)
-	os.WriteFile(filepath.Join(config.Dir(), "21"), []byte("21-tem"), 0644)
+	os.WriteFile(filepath.Join(c.Dir, "21-tem"), []byte(""), 0644)
+	os.WriteFile(filepath.Join(c.Dir, "21"), []byte("21-tem"), 0644)
 
 	stdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
 
-	handleLs()
+	a.handleLs()
 
 	_ = w.Close()
 	os.Stdout = stdout
@@ -44,7 +45,7 @@ func TestHandleLsWithInstalledJDKs(t *testing.T) {
 	assert.Contains(t, output, "-> 21-tem")
 }
 
-func initLsTest(t *testing.T) config.Config {
+func initLsTest(t *testing.T) (*App, config.Config) {
 	tempDir := t.TempDir()
 
 	c := config.Config{
@@ -53,6 +54,6 @@ func initLsTest(t *testing.T) config.Config {
 		JenvDir:         filepath.Join(tempDir, ".jenv"),
 		JenvVersionsDir: filepath.Join(tempDir, ".jenv", "versions"),
 	}
-	config.Init(c)
-	return c
+	config.EnsureDirs(c)
+	return NewApp(c), c
 }

@@ -2,57 +2,55 @@ package cmd
 
 import (
 	"fmt"
-	"github.com/TheCheerfulDev/jdk/config"
+	"os"
+
 	"github.com/TheCheerfulDev/jdk/versions"
 	"github.com/spf13/cobra"
-	"os"
 )
 
-// rmCmd represents the rm command
-var rmCmd = &cobra.Command{
-	Use:   "rm",
-	Args:  cobra.ExactArgs(1),
-	Short: "Remove a JDK version",
-	Long: `This function removes the provided JDK, along with any alias it might have.
+func (a *App) newRmCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "rm",
+		Args:  cobra.ExactArgs(1),
+		Short: "Remove a JDK version",
+		Long: `This function removes the provided JDK, along with any alias it might have.
 
 Example usage:
 	jdk rm 21-tem`,
-	ValidArgsFunction: CustomVersionCompletion,
-	Run: func(cmd *cobra.Command, args []string) {
-		versionToRemove := args[0]
+		ValidArgsFunction: a.customVersionCompletion,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			versionToRemove := args[0]
 
-		err, aliasToRemove, hasAlias := versions.Remove(versionToRemove)
-		if err != nil {
-			fmt.Println(err)
-			os.Exit(1)
-		}
+			aliasToRemove, hasAlias, err := a.versions.Remove(versionToRemove)
+			if err != nil {
+				return err
+			}
 
-		printRemovalSuccesMessage(versionToRemove, aliasToRemove, hasAlias)
-	},
+			printRemovalSuccessMessage(versionToRemove, aliasToRemove, hasAlias)
+			return nil
+		},
+	}
 }
 
-func printRemovalSuccesMessage(versionToRemove string, aliasToRemove string, hasAlias bool) {
+func printRemovalSuccessMessage(versionToRemove string, aliasToRemove string, hasAlias bool) {
 	if hasAlias {
-		fmt.Printf("Succesfully removed JDK version %v and alias %v\n", versionToRemove, aliasToRemove)
+		fmt.Printf("Successfully removed JDK version %v and alias %v\n", versionToRemove, aliasToRemove)
 		return
 	}
-	fmt.Printf("Succesfully removed JDK version %v\n", versionToRemove)
+	fmt.Printf("Successfully removed JDK version %v\n", versionToRemove)
 }
 
-func init() {
-	rootCmd.AddCommand(rmCmd)
-}
-
-func CustomVersionCompletion(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
-
+func (a *App) customVersionCompletion(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	dir, _ := os.ReadDir(config.Dir())
+	dir, err := os.ReadDir(a.cfg.Dir)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
 
-	versionList := make([]string, 2)
-
+	versionList := make([]string, 0, len(dir))
 	for _, file := range dir {
 		if versions.IsVersionFile(file) {
 			versionList = append(versionList, file.Name())

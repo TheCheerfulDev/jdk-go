@@ -1,37 +1,38 @@
 package cmd
 
 import (
-	"github.com/TheCheerfulDev/jdk/config"
-	"github.com/stretchr/testify/assert"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/TheCheerfulDev/jdk/config"
+	"github.com/stretchr/testify/assert"
 )
 
 func TestHandlePs(t *testing.T) {
-	_ = initPsTest(t)
+	a, _ := initPsTest(t)
 
-	err := handlePs()
+	err := a.handlePs()
 	assert.ErrorContains(t, err, "Could not read the active version")
 }
 
 func TestHandlePsWithExistingJDKAndAlias(t *testing.T) {
-	_ = initPsTest(t)
+	a, c := initPsTest(t)
 
 	tempDir := t.TempDir()
 	_ = os.Chdir(tempDir)
 
 	os.WriteFile(filepath.Join(tempDir, ".java-version"), []byte("21"), 0644)
 
-	os.WriteFile(filepath.Join(config.Dir(), "21-tem"), []byte(""), 0644)
-	os.WriteFile(filepath.Join(config.Dir(), "21"), []byte("21-tem"), 0644)
+	os.WriteFile(filepath.Join(c.Dir, "21-tem"), []byte(""), 0644)
+	os.WriteFile(filepath.Join(c.Dir, "21"), []byte("21-tem"), 0644)
 
 	stdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
 
-	err := handlePs()
+	err := a.handlePs()
 
 	_ = w.Close()
 	os.Stdout = stdout
@@ -45,20 +46,20 @@ func TestHandlePsWithExistingJDKAndAlias(t *testing.T) {
 }
 
 func TestHandlePsWithExistingJDK(t *testing.T) {
-	_ = initPsTest(t)
+	a, c := initPsTest(t)
 
 	tempDir := t.TempDir()
 	_ = os.Chdir(tempDir)
 
 	os.WriteFile(filepath.Join(tempDir, ".java-version"), []byte("21-tem"), 0644)
 
-	os.WriteFile(filepath.Join(config.Dir(), "21-tem"), []byte(""), 0644)
+	os.WriteFile(filepath.Join(c.Dir, "21-tem"), []byte(""), 0644)
 
 	stdout := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
 
-	err := handlePs()
+	err := a.handlePs()
 
 	_ = w.Close()
 	os.Stdout = stdout
@@ -72,19 +73,19 @@ func TestHandlePsWithExistingJDK(t *testing.T) {
 }
 
 func TestHandlePsWithNonExistingJDK(t *testing.T) {
-	_ = initPsTest(t)
+	a, _ := initPsTest(t)
 
 	tempDir := t.TempDir()
 	_ = os.Chdir(tempDir)
 
 	os.WriteFile(filepath.Join(tempDir, ".java-version"), []byte("21-tem"), 0644)
 
-	err := handlePs()
+	err := a.handlePs()
 
 	assert.ErrorContains(t, err, "Active JDK version 21-tem does not exist")
 }
 
-func initPsTest(t *testing.T) config.Config {
+func initPsTest(t *testing.T) (*App, config.Config) {
 	tempDir := t.TempDir()
 
 	c := config.Config{
@@ -93,6 +94,6 @@ func initPsTest(t *testing.T) config.Config {
 		JenvDir:         filepath.Join(tempDir, ".jenv"),
 		JenvVersionsDir: filepath.Join(tempDir, ".jenv", "versions"),
 	}
-	config.Init(c)
-	return c
+	config.EnsureDirs(c)
+	return NewApp(c), c
 }
